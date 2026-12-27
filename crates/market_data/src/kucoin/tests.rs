@@ -224,6 +224,24 @@ async fn records_spot_and_perp_binary_frames_and_replays_with_scaling() {
             .await
             .unwrap();
 
+        let rpi_trade = json!({
+            "T": "trade.FUTURES",
+            "P": now_ns + 26_000_000,
+            "d": {
+                "s": "XBTUSDTM",
+                "S": "buy",
+                "p": "50000.5",
+                "q": "10",
+                "E": 88002,
+                "ti": "88002",
+                "rpi": true,
+                "M": now_ns + 22_000_000
+            }
+        });
+        ws.send(Message::Binary(rpi_trade.to_string().into_bytes().into()))
+            .await
+            .unwrap();
+
         tokio::time::sleep(Duration::from_millis(400)).await;
     });
 
@@ -325,7 +343,7 @@ async fn records_spot_and_perp_binary_frames_and_replays_with_scaling() {
         .collect();
     assert_eq!(
         perp_trade_rpi,
-        vec![Value::Union(1, Box::new(Value::Boolean(false)))]
+        [false, true].map(|rpi| Value::Union(1, Box::new(Value::Boolean(rpi))))
     );
 
     // Replay Spot and Perp through HistoricalMarketDataReader
@@ -405,6 +423,15 @@ async fn records_spot_and_perp_binary_frames_and_replays_with_scaling() {
                     && u.header.venue_timestamp_ns == Some((now_ns + 21_000_000) as u64)
         )),
         "expected scaled perp trade quantity 0.05, got {perp_updates:?}"
+    );
+    // 10 contracts * 0.001 BTC/contract = 0.01 BTC, flagged as off-book.
+    assert!(
+        perp_updates.iter().any(|u| matches!(
+            &u.payload,
+            MarketDataUpdatePayload::PublicTrade(trade @ PublicTradeUpdate::KucoinRpi(t))
+                if !trade.is_book_trade() && t.side == Side::Buy && (t.size - 0.01).abs() < 1e-9
+        )),
+        "expected an off-book RPI trade, got {perp_updates:?}"
     );
 
     let _ = fs::remove_dir_all(&root);
@@ -559,6 +586,46 @@ async fn exits_with_error_on_websocket_close_frame() {
     );
     server.await.unwrap();
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn live_rpi_trades_keep_their_flag_and_others_stay_plain() {
+    use super::parse::KucoinTradeExtra;
+    use crate::level_events::{ArchivedTradeSide, LevelPayload};
+    use crate::live_consume::parse_market_data_envelope;
+    use crate::live_publish::{LiveEnvelopeMeta, encode_envelope_payload};
+
+    let instrument = InstrumentId::from("KUCOIN.BTCUSDTP");
+    for rpi in [Some(true), Some(false), None] {
+        let payload = LevelPayload::Trade {
+            side: Side::Sell,
+            price: 50_000.0,
+            size: 12.0,
+            trade_id: "t".to_owned(),
+            extra: KucoinTradeExtra { rpi },
+        };
+        let updates =
+            payload.live_updates_for(ArchivedTradeSide::Aggressor, &instrument, 1100, Some(1050));
+        let meta = LiveEnvelopeMeta::new("KUCOIN", "BTCUSDTP", 1, "session", 1050, 1100);
+        let bytes = encode_envelope_payload(&meta, &updates, 1200).unwrap();
+        let packet = parse_market_data_envelope(&bytes)
+            .unwrap()
+            .unwrap()
+            .packet
+            .unwrap();
+        let MarketDataUpdatePayload::PublicTrade(trade) = &packet.updates()[0].payload else {
+            panic!("expected a trade");
+        };
+        assert_eq!(trade.is_book_trade(), rpi != Some(true));
+        assert_eq!(
+            matches!(trade, PublicTradeUpdate::KucoinRpi(_)),
+            rpi == Some(true)
+        );
+        // 12 contracts * 0.001 BTC/contract = 0.012 BTC
+        let trade = trade.trade_update();
+        assert_eq!((trade.side, trade.price), (Side::Sell, 50_000.0));
+        assert!((trade.size - 0.012).abs() < 1e-12);
+    }
 }
 
 #[test]

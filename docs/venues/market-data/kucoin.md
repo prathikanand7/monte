@@ -19,7 +19,7 @@ Live-only incremental UTA OBU level-book and trade feed for KuCoin spot and USDT
 
 ::: warning Watch out
 - **Perpetual sizes are contracts:** replay and live scale `KUCOIN.*P` sizes exclusively via `instrument-metadata.json` (`unitSize`). The recorder refuses to start if a perpetual's multiplier is missing or mismatched.
-- **RPI fills print inside the recorded non-RPI touch on futures:** `rpiFilter: 0` excludes Retail Price Improvement orders from the book, yet ~45.3% of futures trades print inside the non-RPI BBO (and 7 of 314 sampled trades carried `rpi: true`). Replay currently replays all trades as order-book trades, and `SourceExchange::trades_lead_the_book` is off.
+- **RPI fills print inside the recorded non-RPI touch on futures:** `rpiFilter: 0` excludes Retail Price Improvement orders from the book, yet ~45.3% of futures trades print inside the non-RPI BBO (and 7 of 314 sampled trades carried `rpi: true`). A flagged trade reaches trade signals in live trading and replay, but never fills a simulated order or changes passive-flow signals. `SourceExchange::trades_lead_the_book` is off.
 - **Legacy `XBT` symbol mapping:** KuCoin names Bitcoin perpetuals `XBTUSDTM` / `XBTUSDCM`; exact `baseCurrency == "XBT"` maps to `BTC` (`KUCOIN.BTCUSDTP`), while tokens like `AIXBT` keep their spelling (`KUCOIN.AIXBTUSDTP`).
 - **Live-only:** a stopped recorder leaves a permanent gap that only an independent recording can fill.
 :::
@@ -47,7 +47,7 @@ Live-only incremental UTA OBU level-book and trade feed for KuCoin spot and USDT
 ### Trades and book alignment
 
 - **Public trades (`trade.SPOT` / `trade.FUTURES`):** pushes one trade object per message in real time with explicit `"buy"` / `"sell"` aggressor side, price `p`, size `q` (base units on spot, contracts on futures), matching-engine time `M`, and trade ID `ti` (falling back to event sequence `E`).
-- **Retail Price Improvement (RPI) fills:** RPI orders are retail-UI-only maker quotes that API orders cannot hit, so KuCoin's `rpiFilter: 0` book omits them — which is why RPI executions print inside the recorded non-RPI touch and would mislead a naive trade book-cleaner. Futures trades carry an `rpi` flag archived on the trade payload (`null` on spot, which does not send it). On 30 seconds of live `XBTUSDTM` and `ETHUSDTM` trades on 2026-12-07, 7 of 314 had `rpi: true`. Replay does not read the flag yet: it replays every trade as an order-book trade.
+- **Retail Price Improvement (RPI) fills:** RPI orders are retail-UI-only maker quotes that API orders cannot hit, so KuCoin's `rpiFilter: 0` book omits them — which is why RPI executions print inside the recorded non-RPI touch and would mislead a naive trade book-cleaner. Futures trades carry an `rpi` flag archived on the trade payload (`null` on spot, which does not send it). On 30 seconds of live `XBTUSDTM` and `ETHUSDTM` trades on 2026-12-07, 7 of 314 had `rpi: true`. The share varies widely: in 150 seconds across five futures markets on 2026-12-27, 194 of 286 did. Live trading and replay both read the flag and treat these as off-book trades (`PublicTradeUpdate::KucoinRpi`). Recordings without the flag replay every trade as an order-book trade.
 - **Non-positive prints:** trades without a positive price and size are dropped by the normalizer (`level_events::is_print`), so replay and the live stream agree.
 - **Spot trades lead; futures trades are mixed and print inside the non-RPI touch:** measured on 20 seconds of live data on 2026-12-07 on `BTC-USDT` (`n=158`) and `XBTUSDTM` (`n=203`):
   - **Spot:** `trade` arrives ~5 ms ahead of the 10 ms-aggregated `obu` update (0.0% of trades arrived with `book_M > trade_M`; `trade` p50 `rx - M` 66.28 ms vs `obu` 71.22 ms).
@@ -83,9 +83,9 @@ displayed size. Trades at its price consume that estimate first. The model treat
 unexplained reductions as cancels and estimates how much was ahead. A matching print
 within the lead replaces that estimate to avoid counting the reduction twice.
 
-Futures trades can follow depth updates. Replay also includes RPI prints inside the
-displayed spread even though the book excludes RPI orders. These prints can trigger
-simulated fills against liquidity unavailable to API orders.
+Futures trades can follow depth updates. A trade flagged as RPI neither fills a
+simulated order nor moves its queue, because API orders cannot take that liquidity.
+In recordings without the flag, RPI prints still trigger simulated fills.
 
 ## Recording and Development
 
@@ -110,7 +110,7 @@ Shared recorder runtime settings, supervision, and spool rules: [Live Recording 
   }
   ```
 
-  For spot, use `"name": "kucoin-spot"`, `"KUCOIN_CATEGORY": "spot"`, and `"category": "spot"` entries (for example `{"category": "spot", "symbol": "BTC-USDT"}`). For manual/smoke-test runs, pass the same `{"instruments": [...]}` object via `MARKET_DATA_RECORDED_INSTRUMENTS`. Adding instruments hot-reloads within 60 s without a restart.
+  For spot, use `"name": "kucoin-spot"`, `"KUCOIN_CATEGORY": "spot"`, and `"category": "spot"` entries (for example `{"category": "spot", "symbol": "BTC-USDT"}`). For manual/smoke-test runs, put the same `{"instruments": [...]}` object in a file and set `MARKET_DATA_RECORDED_INSTRUMENTS` to its path. Adding instruments hot-reloads within 60 s without a restart.
 
 - **`instrument-metadata.json` (required for perpetuals):** every `KUCOIN.*P` instrument must have its `unitSize` registered in `crates/market_data/config/instrument-metadata.json` (spot markets need no entry):
 

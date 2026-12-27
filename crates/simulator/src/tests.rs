@@ -2804,6 +2804,26 @@ fn bybit_off_book_prints_do_not_consume_the_queue() {
 }
 
 #[test]
+fn kucoin_rpi_prints_neither_consume_the_queue_nor_fill_orders() {
+    let instrument = "KUCOIN.BTCUSDTP";
+    // At our price, then through it, as an RPI print inside the spread can be.
+    for price in [100., 99.5] {
+        let mut simulator = bid_behind_five(instrument);
+        let trade = TradeUpdate::new(3 * MS, Side::Sell, price, 10.);
+        simulator.on_market_data_update(&MarketDataUpdate::public_trade_update(
+            instrument,
+            monte_feed::PublicTradeUpdate::KucoinRpi(trade),
+        ));
+        assert_eq!(ahead(&simulator, "bid"), Some(5.0));
+        assert!(filled_quantities(&simulator.poll_events()).is_empty());
+
+        // The same print without the flag fills the bid.
+        level_trade(&mut simulator, 4 * MS, Side::Sell, price, 10.);
+        assert_eq!(filled_quantities(&simulator.poll_events()).len(), 1);
+    }
+}
+
+#[test]
 fn kalshi_only_book_trades_consume_the_queue_in_either_message_order() {
     for instrument in ["KALSHI.KXBTC-26DEC31-T100000", "KALSHI.PERP.XRPUSDP"] {
         for book_first in [true, false] {

@@ -235,6 +235,10 @@ pub enum PublicTradeUpdate {
     Lighter(LighterTradeUpdate),
     /// A negotiated print visible to signals but outside the resting book.
     KalshiBlock(TradeUpdate),
+    /// A KuCoin futures trade that filled a Retail Price Improvement order,
+    /// which the recorded book leaves out. Other KuCoin trades stay
+    /// `TradeUpdate`, so a consumer built before this variant still reads them.
+    KucoinRpi(TradeUpdate),
 }
 
 impl PublicTradeUpdate {
@@ -242,7 +246,7 @@ impl PublicTradeUpdate {
     /// liquidity or fill simulated orders. Older archives may lack flags.
     pub fn is_book_trade(&self) -> bool {
         match self {
-            Self::KalshiBlock(_) => false,
+            Self::KalshiBlock(_) | Self::KucoinRpi(_) => false,
             Self::Bybit(t) => t.block_trade != Some(true) && t.rpi != Some(true),
             Self::Okx(t) => t.rpi != Some(true),
             _ => true,
@@ -251,7 +255,9 @@ impl PublicTradeUpdate {
 
     pub fn trade_update(&self) -> &TradeUpdate {
         match self {
-            Self::TradeUpdate(update) | Self::KalshiBlock(update) => update,
+            Self::TradeUpdate(update) | Self::KalshiBlock(update) | Self::KucoinRpi(update) => {
+                update
+            }
             Self::AftermathPerps(update) => &update.trade_update,
             Self::Binance(update) => &update.trade_update,
             Self::Bybit(update) => &update.trade_update,
@@ -265,7 +271,9 @@ impl PublicTradeUpdate {
 
     pub fn trade_update_mut(&mut self) -> &mut TradeUpdate {
         match self {
-            Self::TradeUpdate(update) | Self::KalshiBlock(update) => update,
+            Self::TradeUpdate(update) | Self::KalshiBlock(update) | Self::KucoinRpi(update) => {
+                update
+            }
             Self::AftermathPerps(update) => &mut update.trade_update,
             Self::Binance(update) => &mut update.trade_update,
             Self::Bybit(update) => &mut update.trade_update,
@@ -279,7 +287,9 @@ impl PublicTradeUpdate {
 
     pub fn into_trade_update(self) -> TradeUpdate {
         match self {
-            Self::TradeUpdate(update) | Self::KalshiBlock(update) => update,
+            Self::TradeUpdate(update) | Self::KalshiBlock(update) | Self::KucoinRpi(update) => {
+                update
+            }
             Self::AftermathPerps(update) => update.trade_update,
             Self::Binance(update) => update.trade_update,
             Self::Bybit(update) => update.trade_update,

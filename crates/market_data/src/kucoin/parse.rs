@@ -106,6 +106,13 @@ impl TradeExtra for KucoinTradeExtra {
     fn avro_fields(self) -> Vec<(String, Value)> {
         vec![("rpi".to_string(), optional_bool_value(self.rpi))]
     }
+
+    fn live_public_trade(
+        &self,
+        trade: monte_feed::TradeUpdate,
+    ) -> Option<monte_feed::PublicTradeUpdate> {
+        (self.rpi == Some(true)).then_some(monte_feed::PublicTradeUpdate::KucoinRpi(trade))
+    }
 }
 
 pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>> {
