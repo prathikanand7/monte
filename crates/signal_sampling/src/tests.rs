@@ -3,8 +3,9 @@ use crate::{
         SampleTableHandler, SignalSamplingProcess, apply_packet_to_sampling,
         finish_packet_sampling, sampling_event_loop_clock_config,
     },
+    run::replay_feed_silence,
     trace::{packet_exchanges, packet_instruments, trace_end_of_packet_update},
-    util::init_ns_from_config,
+    util::{feed_instruments_from_config, init_ns_from_config},
 };
 use monte_config::SignalSamplingConfig;
 use monte_core::{InstrumentId, Side, SignalId, Timestamp};
@@ -773,6 +774,65 @@ fn clock_sampler_injects_rows_when_no_packets_arrive() {
     );
 }
 
+/// A feed silent past its `max_feed_silence_seconds` is held in signal
+/// sampling as in strategy simulation: the Signals reading it are blank
+/// until it speaks again. A hold is not a packet, so the `BookSampler`
+/// writes no row for it, and the clock rows show it. The hold starts the
+/// nanosecond after the limit runs out, and a run can end held.
+#[test]
+fn a_silent_feed_holds_its_signals_until_it_speaks_again() {
+    let json = r#"{
+          "samplers": [
+            {"id": "BookSampler:any", "type": "BookSampler", "instrument": "COINBASE.MONUSD"},
+            {"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}
+          ],
+          "signals": [{"id": "Midpoint:mid", "type": "Midpoint", "instrument": "COINBASE.MONUSD"}],
+          "output_signals": ["Midpoint:mid"],
+          "feeds": [{ "instrument": "COINBASE.MONUSD" }],
+          "feed_settings": {"COINBASE.MONUSD": {"max_feed_silence_seconds": 1}},
+          "start_ts": 0,
+          "end_ts": 6000000000,
+          "output_format": "csv"
+        }"#;
+    let config = SignalSamplingConfig::from_json(json).unwrap();
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("COINBASE.MONUSD")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 6_000_000_000).unwrap();
+    let book = |timestamp_ns, bid, ask| {
+        MarketDataPacket::book_snapshot(BookSnapshot::new(
+            timestamp_ns,
+            "COINBASE.MONUSD",
+            vec![FeedBookLevel::aggregate(bid, 1.0)],
+            vec![FeedBookLevel::aggregate(ask, 1.0)],
+        ))
+    };
+
+    run_sampling_packets_with_event_loop(
+        &config,
+        &mut market_data,
+        &mut signal_sampling,
+        0,
+        6_000_000_000,
+        vec![book(500_000_000, 10.0, 12.0), book(4_500_000_000, 20.0, 22.0)],
+    );
+
+    assert_eq!(
+        signal_sampling.to_csv(),
+        "timestamp,BookSampler:any,ClockSampler:1s,Midpoint:mid\n\
+         500000000,1,0,11\n\
+         1000000000,0,1,11\n\
+         2000000000,0,1,\n\
+         3000000000,0,1,\n\
+         4000000000,0,1,\n\
+         4500000000,1,0,21\n\
+         5000000000,0,1,21\n"
+    );
+}
+
 #[test]
 fn time_clock_drives_signals_on_clock_rows() {
     let json = r#"{
@@ -937,10 +997,16 @@ fn run_sampling_packets_with_event_loop(
         sampling_event_loop_clock_config(config, start_ns).unwrap(),
     )
     .unwrap();
+    let mut feed_silence = replay_feed_silence(
+        &feed_instruments_from_config(config).unwrap(),
+        &config.feed_settings,
+        start_ns,
+    );
     {
         let mut handler = SampleTableHandler {
             market_data,
             signal_sampling,
+            feed_silence: &mut feed_silence,
             writer: None,
         };
         event_loop.run_replay(packets, &mut handler).unwrap();

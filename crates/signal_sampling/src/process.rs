@@ -10,7 +10,7 @@ use monte_config::SignalSamplingConfig;
 use monte_core::{InstrumentId, SignalId, Timestamp};
 use monte_engine::{
     ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataEngineCycle,
-    MarketDataPacket,
+    MarketDataPacket, ReplayFeedSilence,
 };
 use monte_feed::Feed;
 use monte_signals::{SignalNotification, SignalSnapshot, ValueType};
@@ -29,6 +29,7 @@ pub(crate) use output::SampleSink;
 pub(crate) struct SampleTableHandler<'a, 'w> {
     pub(crate) market_data: &'a mut MarketDataEngine,
     pub(crate) signal_sampling: &'a mut SignalSamplingProcess,
+    pub(crate) feed_silence: &'a mut ReplayFeedSilence,
     pub(crate) writer: Option<&'w mut dyn SampleSink>,
 }
 
@@ -44,8 +45,32 @@ impl EventLoopHandler for SampleTableHandler<'_, '_> {
         let packet_timestamp = packet.timestamp();
         self.signal_sampling
             .fulfill_time_lookaheads_before(packet_timestamp, self.market_data);
+        self.feed_silence.heard(self.market_data, &packet);
         apply_packet_to_sampling(packet, self.market_data, self.signal_sampling);
         finish_packet_sampling(packet_timestamp, self.market_data, self.signal_sampling);
+        self.write_ready_rows()
+    }
+
+    /// When a feed next outlasts its silence limit, or an on-chain
+    /// recorder's snapshot ends a hold.
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.feed_silence.next_check_ns()
+    }
+
+    /// Hold the feeds that have gone silent, and release those a snapshot
+    /// reached. Like a sampler-only clock tick it advances `now_ns` first.
+    /// A mark runs the feed's Signals, so a lookahead that lands here reads
+    /// them invalid; but a hold is not a packet, and no sampler fires on it.
+    fn on_deadline(&mut self, timestamp_ns: Timestamp) -> Result<()> {
+        self.signal_sampling
+            .fulfill_time_lookaheads_before(timestamp_ns, self.market_data);
+        self.market_data.set_now_ns(timestamp_ns);
+        self.feed_silence
+            .release_on_snapshot(self.market_data, timestamp_ns);
+        self.feed_silence
+            .hold_silent(self.market_data, timestamp_ns);
+        self.signal_sampling
+            .fulfill_time_lookaheads_at(timestamp_ns, self.market_data);
         self.write_ready_rows()
     }
 }

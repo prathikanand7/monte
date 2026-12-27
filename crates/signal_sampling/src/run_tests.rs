@@ -44,6 +44,7 @@ fn unchunked_csv(config: SignalSamplingConfig) -> String {
     let mut handler = SampleTableHandler {
         market_data: &mut run.market_data,
         signal_sampling: &mut run.signal_sampling,
+        feed_silence: &mut run.feed_silence,
         writer: None,
     };
     run.event_loop.run_replay(packets, &mut handler).unwrap();

@@ -296,7 +296,9 @@ CSV columns (for binary arrays, see [npy output](#npy-output)):
 
 - `timestamp`: nanoseconds since Unix epoch.
 - one per sampler: `1` when it fired, else `0`.
-- one per output Signal: blank when invalid.
+- one per output Signal: blank when invalid, which includes a Signal
+  reading a feed held for [silence](../architecture/feed-validity.md#silent-feeds)
+  past its `max_feed_silence_seconds`.
 - one per lookahead: blank when it does not fire before the sampling end or
   its Signal is invalid.
 

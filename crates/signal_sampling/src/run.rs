@@ -7,16 +7,19 @@ use crate::{
         required_timestamp_ns,
     },
 };
-use monte_config::SignalSamplingConfig;
-use monte_core::Timestamp;
-use monte_engine::{MarketDataEngine, VenueEventLoop};
+use monte_config::{FeedSettings, SignalSamplingConfig};
+use monte_core::{InstrumentId, Timestamp};
+use monte_engine::{MarketDataEngine, ReplayFeedSilence, VenueEventLoop, silence_limit_ns};
+use monte_market_data::instrument_metadata::is_external_venue;
 use monte_market_data::replay::{
-    CONTINUOUS_REPLAY_WINDOW_NS, HistoricalMarketDataReader, HistoricalReplayRun,
+    CONTINUOUS_REPLAY_WINDOW_NS, HistoricalArchiveSource, HistoricalMarketDataReader,
+    HistoricalReplayRun,
 };
 use monte_signals::SignalRegistry;
 use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 #[path = "shared.rs"]
@@ -27,6 +30,10 @@ pub(crate) struct HistoricalSignalSamplingRun {
     event_loop: VenueEventLoop,
     market_data: MarketDataEngine,
     signal_sampling: SignalSamplingProcess,
+    /// Marks a feed stale while its recording is silent past its limit, as
+    /// strategy simulation does, so the Signals reading it are invalid
+    /// through the gap rather than frozen at the last book.
+    feed_silence: ReplayFeedSilence,
 }
 impl HistoricalSignalSamplingRun {
     #[cfg(test)]
@@ -76,6 +83,7 @@ impl HistoricalSignalSamplingRun {
             signal_sampling.set_profiling_enabled(profiling_enabled);
             signal_sampling
         };
+        let feed_silence = replay_feed_silence(&instruments, &config.feed_settings, start_ns);
         let replay = HistoricalReplayRun::new(
             HistoricalMarketDataReader::new(market_data_root)?
                 .with_feed_sources(feed_sources_from_settings(&config.feed_settings)),
@@ -96,6 +104,7 @@ impl HistoricalSignalSamplingRun {
             event_loop,
             market_data,
             signal_sampling,
+            feed_silence,
         })
     }
 
@@ -108,6 +117,7 @@ impl HistoricalSignalSamplingRun {
         let mut handler = SampleTableHandler {
             market_data: &mut self.market_data,
             signal_sampling: &mut self.signal_sampling,
+            feed_silence: &mut self.feed_silence,
             writer,
         };
         #[cfg(not(feature = "profiling"))]
@@ -150,6 +160,36 @@ impl HistoricalSignalSamplingRun {
         summary.push_str(&self.market_data.profiling_summary());
         Some(summary)
     }
+}
+
+/// The silence timer for `instruments`, each at the limit its feed settings
+/// give or the live default, as strategy simulation builds it. Feeds
+/// replayed from an external archive are named so the timer takes no
+/// recorder snapshots for granted on them.
+pub(crate) fn replay_feed_silence(
+    instruments: &BTreeSet<InstrumentId>,
+    feed_settings: &BTreeMap<InstrumentId, FeedSettings>,
+    start_ns: Timestamp,
+) -> ReplayFeedSilence {
+    let sources = feed_sources_from_settings(feed_settings);
+    let limits_ns = instruments
+        .iter()
+        .map(|instrument| {
+            let seconds = (feed_settings.get(instrument))
+                .and_then(|settings| settings.max_feed_silence_seconds);
+            (instrument.clone(), silence_limit_ns(instrument, seconds))
+        })
+        .collect();
+    let external_feeds = instruments
+        .iter()
+        .filter(|instrument| match sources.get(*instrument) {
+            Some(feed) => feed.source == HistoricalArchiveSource::External,
+            None => (instrument.as_str().split_once('.'))
+                .is_some_and(|(venue, _)| is_external_venue(venue)),
+        })
+        .cloned()
+        .collect();
+    ReplayFeedSilence::new(limits_ns, external_feeds, start_ns)
 }
 
 // Loading happens lazily in next(), so time it separately from signal evaluation.

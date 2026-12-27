@@ -272,10 +272,12 @@ data is an on-chain recorder's minute snapshot, which the runtime does not
 apply, the strategy requotes in a cycle of its own (action trigger
 `feed_hold_released`) rather than waiting for the next update.
 
-**Strategy simulation** runs the same timer on replayed time, so a strategy
-stops quoting around a book whose recording has a gap, as it would have live.
-For example, if Binance updates stop at 10:00:00, the simulated strategy
-cancels its orders at 10:00:30 and quotes again on the next Binance update.
+**Strategy simulation and signal sampling** run the same timer on replayed
+time, so a strategy stops quoting around a book whose recording has a gap, as
+it would have live, and a sample table shows the Signals reading that book
+blank through the gap rather than frozen at its last state. For example, if
+Binance updates stop at 10:00:00, the simulated strategy cancels its orders at
+10:00:30 and quotes again on the next Binance update.
 
 - The limit is the strategy's own, so a simulation and a live run share it. A
   busy feed can use a much shorter limit than 30 s. Measure its longest normal
@@ -302,7 +304,13 @@ cancels its orders at 10:00:30 and quotes again on the next Binance update.
   number of `holds` and `held_seconds`. The field is omitted when there were none.
 - In a batch, a silent feed holds only the cases that read it. Those cases must
   set the same limit for it.
-- Signal sampling does not run this check.
+- Signal sampling holds a feed the same way, with the limit the sampling
+  spec's `feed_settings` sets. The Signals reading the feed are blank on every
+  row sampled from the hold to the next qualifying update, and so is a
+  lookahead that lands in a hold. A hold is not a packet, so no sampler fires
+  on it: a table sampled only on that feed's own updates shows no hold, since
+  the update that ends one comes before its row. Sampling writes no
+  `silent_feeds` summary.
 
 ### Crossed
 

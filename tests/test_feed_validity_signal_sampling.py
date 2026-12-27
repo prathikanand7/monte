@@ -8,7 +8,10 @@ fall inside each pause, and on every BBO price change, so a row follows the
 packet that ends one. This fixture pins what those Signals show through a
 pause when nothing marks the feed stale, so a change to how feed validity
 reaches a Signal, or to whether signal sampling marks a silent feed, shows
-here.
+here. A second run lowers the feed's `max_feed_silence_seconds` to 0.5 s, so
+signal sampling marks the feed stale inside each pause: the clock rows there
+read blank, and so does a lookahead that lands in a hold. A hold is not a
+packet, so no sampler fires on it.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -75,6 +78,19 @@ class FeedValiditySignalSamplingTests(unittest.TestCase):
                 self,
                 output.read_text(),
                 FIXTURES / "coinbase_monusd_feed_validity_2026-12-04_151300_151400.csv",
+                min_rows=240,
+            )
+
+    def test_book_signals_through_a_held_feed(self) -> None:
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "samples.csv"
+            sample_book_signals(
+                output, feed_settings={INSTRUMENT: {"max_feed_silence_seconds": 0.5}}
+            )
+            assert_matches_fixture(
+                self,
+                output.read_text(),
+                FIXTURES / "coinbase_monusd_feed_validity_held_2026-12-04_151300_151400.csv",
                 min_rows=240,
             )
 

@@ -191,7 +191,7 @@ These are all the keys. Each is optional, and any other key is rejected:
 | [`seeding_mode`](#seeding_mode) | When a new feed's book is complete enough to use | `"default"`: per venue | Live and simulation | A custom feed starts differently from the venue's own |
 | [`trades_lead_the_book`](#trades_lead_the_book) | Whether a trade reduces the book before the venue's book update arrives | Per venue | Live and replay | A custom feed orders trades and book updates differently |
 | [`requires_book`](#requires_book) | Whether the whole Strategy waits for this book | `true` | Live and simulation | The Strategy can quote without this book |
-| [`max_feed_silence_seconds`](#max_feed_silence_seconds) | How long the feed may go without an update before the Strategy cancels its orders and waits | `30` off-chain, `90` on-chain | Live and simulation | The feed is busy enough for a shorter limit, or quiet enough to need a longer one |
+| [`max_feed_silence_seconds`](#max_feed_silence_seconds) | How long the feed may go without an update before the Strategy cancels its orders and waits | `30` off-chain, `90` on-chain | Live and replay | The feed is busy enough for a shorter limit, or quiet enough to need a longer one |
 | [`archive_source`](#archive_source-and-archive_channel) | Which kind of recording to replay | Per instrument | Replay only | You recorded the feed yourself |
 | [`archive_channel`](#archive_source-and-archive_channel) | Which channel of an external recording to replay | None | Replay only | An external recording has several channels |
 
@@ -346,8 +346,9 @@ Measure the feed's longest normal gap first. A limit shorter than that cancels
 orders while nothing is wrong, and a thin market may need more than the
 default.
 
-Signal sampling accepts this setting but ignores it. See
-[Silent feeds](../../architecture/feed-validity.md#silent-feeds) for what
+Signal sampling runs the same timer: the Signals reading a feed that has
+gone silent are blank until it returns, instead of frozen at its last book.
+See [Silent feeds](../../architecture/feed-validity.md#silent-feeds) for what
 counts as an update.
 
 ### `archive_source` and `archive_channel`

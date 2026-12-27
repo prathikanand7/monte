@@ -1,10 +1,16 @@
 use super::*;
 use monte_config::SignalSamplingConfig;
-use monte_engine::{ClockTick, EventLoopHandler, MarketDataEngine};
+use monte_engine::{ClockTick, EventLoopHandler, MarketDataEngine, ReplayFeedSilence};
 use monte_signals::SignalRegistry;
 use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SECOND: u64 = 1_000_000_000;
+
+/// No feeds, so no silence limit and never a deadline.
+fn no_feed_silence() -> ReplayFeedSilence {
+    ReplayFeedSilence::new(BTreeMap::new(), BTreeSet::new(), 0)
+}
 
 fn sampling(lookaheads: serde_json::Value) -> (SignalSamplingProcess, MarketDataEngine) {
     let config = SignalSamplingConfig::from_json(
@@ -34,10 +40,12 @@ fn sampling(lookaheads: serde_json::Value) -> (SignalSamplingProcess, MarketData
 fn clock_callbacks_write_and_release_rows_during_sampling() {
     let (mut sampling, mut engine) = sampling(json!([]));
     let mut output = Vec::new();
+    let mut feed_silence = no_feed_silence();
     for second in 1..10 {
         SampleTableHandler {
             market_data: &mut engine,
             signal_sampling: &mut sampling,
+            feed_silence: &mut feed_silence,
             writer: Some(&mut output),
         }
         .on_clock_tick(ClockTick {
@@ -131,9 +139,11 @@ fn failed_write_propagates_without_releasing_the_row() {
 fn clock_callback_propagates_output_errors() {
     let (mut sampling, mut engine) = sampling(json!([]));
     let mut full_writer = &mut [0_u8; 0][..];
+    let mut feed_silence = no_feed_silence();
     let error = SampleTableHandler {
         market_data: &mut engine,
         signal_sampling: &mut sampling,
+        feed_silence: &mut feed_silence,
         writer: Some(&mut full_writer),
     }
     .on_clock_tick(ClockTick {

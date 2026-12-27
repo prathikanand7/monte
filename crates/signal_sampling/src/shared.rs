@@ -25,6 +25,19 @@ impl EventLoopHandler for Handlers<'_> {
         }
         last.on_market_data_packet(packet)
     }
+
+    /// The specs share feed settings, so their silence timers agree; each
+    /// still marks its own engine.
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.0.iter().filter_map(|handler| handler.next_deadline_ns()).min()
+    }
+
+    fn on_deadline(&mut self, timestamp_ns: Timestamp) -> Result<()> {
+        for handler in &mut self.0 {
+            handler.on_deadline(timestamp_ns)?;
+        }
+        Ok(())
+    }
 }
 
 fn compatible(first: &SignalSamplingConfig, other: &SignalSamplingConfig) -> Result<()> {
@@ -92,21 +105,29 @@ pub(crate) fn write_shared(
         let mut stream = first
             .replay
             .load_continuous_packet_stream(CONTINUOUS_REPLAY_WINDOW_NS)?;
-        let cases = std::iter::once((&mut first.market_data, &mut first.signal_sampling)).chain(
-            others
-                .iter_mut()
-                .map(|run| (&mut run.market_data, &mut run.signal_sampling)),
-        );
+        let cases = std::iter::once((
+            &mut first.market_data,
+            &mut first.signal_sampling,
+            &mut first.feed_silence,
+        ))
+        .chain(others.iter_mut().map(|run| {
+            (
+                &mut run.market_data,
+                &mut run.signal_sampling,
+                &mut run.feed_silence,
+            )
+        }));
         let mut handlers = Handlers(
             cases
                 .zip(&mut outputs)
-                .map(
-                    |((market_data, signal_sampling), output)| SampleTableHandler {
+                .map(|((market_data, signal_sampling, feed_silence), output)| {
+                    SampleTableHandler {
                         market_data,
                         signal_sampling,
+                        feed_silence,
                         writer: Some(output.sink()),
-                    },
-                )
+                    }
+                })
                 .collect(),
         );
         #[cfg(not(feature = "profiling"))]
