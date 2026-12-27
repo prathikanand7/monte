@@ -5,6 +5,7 @@ pub mod feed_policy;
 pub mod feeds;
 pub mod live_feed_health;
 pub mod market_data_engine;
+pub mod replay_feed_silence;
 
 pub use book_reach::{BookReachError, BookReachProblem};
 pub use event_loop::*;
@@ -14,6 +15,7 @@ pub use feed_policy::{
 };
 pub use feeds::{FeedIndex, Feeds};
 pub use market_data_engine::*;
+pub use replay_feed_silence::{ReplayFeedSilence, SilentFeedStats, silence_limit_ns};
 pub use monte_config::FeedSeedingMode;
 pub use monte_feed::aftermath_perps;
 pub use monte_feed::aftermath_perps::*;

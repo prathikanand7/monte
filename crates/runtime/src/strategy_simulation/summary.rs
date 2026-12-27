@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-use super::feed_silence::SilentFeedStats;
+use monte_engine::SilentFeedStats;
 use super::gas::InstrumentGas;
 use super::records::SimulationResponseRecord;
 use crate::markouts::MarkoutHorizonSummary;

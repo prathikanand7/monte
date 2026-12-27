@@ -7,7 +7,6 @@ use super::profile::{SimulationProfile, profile_start, record_profile_counter};
 use super::records::SimulationStateRecord;
 use super::{
     csv::write_state_csv_log,
-    feed_silence::{ReplayFeedSilence, silence_limit_ns},
     handler::{MultiSimulationReplayHandler, SimulationReplayHandler, SimulationStrategyCase},
     lookahead::{
         LookaheadReplayHandler, SimulatorLookaheadCursor, run_replay_with_simulator_lookahead,
@@ -24,7 +23,8 @@ use monte_config::{ArchiveSource, FeedSettings, SignalConfig, StrategyConfig};
 use monte_core::{InstrumentId, SignalId, Timestamp};
 use monte_engine::{
     EventLoopClockConfig, FeedPolicyOverride, MarketDataEngine, MarketDataPacket,
-    ResolvedFeedPolicy, VenueEventLoop, feed_policy_overrides_from_settings,
+    ReplayFeedSilence, ResolvedFeedPolicy, VenueEventLoop, feed_policy_overrides_from_settings,
+    silence_limit_ns,
 };
 use monte_market_data::instrument_metadata::is_external_venue;
 use monte_market_data::replay::{

@@ -1,4 +1,4 @@
-use super::feed_silence::ReplayFeedSilence;
+use monte_engine::ReplayFeedSilence;
 use super::lookahead::LookaheadReplayHandler;
 use super::output::SimulationPostTradeSink;
 #[cfg(feature = "profiling")]

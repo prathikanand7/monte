@@ -1,5 +1,6 @@
-//! Holds a simulated strategy while one of its feeds is silent, on the same
-//! timer, limits and recovery rules as the live loop. See "Silent feeds" in
+//! Holds a feed replayed from an archive stale while it is silent, on the
+//! same timer, limits and recovery rules as the live loop: strategy simulation
+//! holds its strategy, signal sampling its Signals. See "Silent feeds" in
 //! `docs/architecture/feed-validity.md`.
 
 use crate::live_feed_health::{
@@ -7,23 +8,23 @@ use crate::live_feed_health::{
     is_unexpected_snapshot, update_feed_age,
 };
 use monte_core::{InstrumentId, Timestamp};
-use monte_engine::{MarketDataEngine, MarketDataPacket, SourceExchange};
+use crate::{MarketDataEngine, MarketDataPacket, SourceExchange};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How often and how long a feed was held for silence within the run's
 /// trading window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
-pub(crate) struct SilentFeedStats {
-    pub(crate) holds: usize,
-    pub(crate) held_seconds: f64,
+pub struct SilentFeedStats {
+    pub holds: usize,
+    pub held_seconds: f64,
 }
 
 /// How often an on-chain recorder snapshots each book.
 const SNAPSHOT_NS: u64 = ONCHAIN_SNAPSHOT_INTERVAL_NS;
 
 /// A feed's silence limit: the strategy's, else the live default.
-pub(crate) fn silence_limit_ns(instrument: &InstrumentId, seconds: Option<f64>) -> u64 {
+pub fn silence_limit_ns(instrument: &InstrumentId, seconds: Option<f64>) -> u64 {
     let limits = seconds.map(|seconds| (instrument.clone(), seconds));
     FeedSilence::from_seconds(FeedAgePolicy::default(), &limits.into_iter().collect())
         .limit_ns(instrument)
@@ -45,7 +46,7 @@ struct SnapshotFeed {
     heard_ns: Option<Timestamp>,
 }
 
-pub(crate) struct ReplayFeedSilence {
+pub struct ReplayFeedSilence {
     silence: FeedSilence,
     age_policy: FeedAgePolicy,
     /// Feeds replayed from an external archive. It has one row per live
@@ -66,7 +67,7 @@ pub(crate) struct ReplayFeedSilence {
 }
 
 impl ReplayFeedSilence {
-    pub(crate) fn new(
+    pub fn new(
         mut limits_ns: BTreeMap<InstrumentId, u64>,
         external_feeds: BTreeSet<InstrumentId>,
         start_ns: Timestamp,
@@ -104,7 +105,7 @@ impl ReplayFeedSilence {
 
     /// Account for `packet` before the engine applies it. Returns whether it
     /// ended its feed's hold.
-    pub(crate) fn heard(
+    pub fn heard(
         &mut self,
         market_data: &mut MarketDataEngine,
         packet: &MarketDataPacket,
@@ -196,7 +197,7 @@ impl ReplayFeedSilence {
 
     /// End the hold on each on-chain feed that a snapshot has reached by
     /// `now_ns`, and return those feeds.
-    pub(crate) fn release_on_snapshot(
+    pub fn release_on_snapshot(
         &mut self,
         market_data: &mut MarketDataEngine,
         now_ns: Timestamp,
@@ -221,7 +222,7 @@ impl ReplayFeedSilence {
     }
 
     /// When the next feed outlasts its limit, or a snapshot ends a hold.
-    pub(crate) fn next_check_ns(&self) -> Option<Timestamp> {
+    pub fn next_check_ns(&self) -> Option<Timestamp> {
         self.silence
             .next_check_ns()
             .filter(|&check_ns| check_ns < Timestamp::MAX)
@@ -233,7 +234,7 @@ impl ReplayFeedSilence {
 
     /// Whether a check at `now_ns` would hold or release a feed that `reads`
     /// accepts.
-    pub(crate) fn is_due(&self, now_ns: Timestamp, reads: impl Fn(&InstrumentId) -> bool) -> bool {
+    pub fn is_due(&self, now_ns: Timestamp, reads: impl Fn(&InstrumentId) -> bool) -> bool {
         self.silence.newly_silent(now_ns).any(&reads)
             || self.held_since.iter().any(|(instrument, &since_ns)| {
                 self.snapshot_feeds.contains_key(instrument)
@@ -244,7 +245,7 @@ impl ReplayFeedSilence {
 
     /// Mark stale each feed that has outlasted its limit by `now_ns`, and
     /// return those that were not stale before.
-    pub(crate) fn hold_silent(
+    pub fn hold_silent(
         &mut self,
         market_data: &mut MarketDataEngine,
         now_ns: Timestamp,
@@ -291,14 +292,14 @@ impl ReplayFeedSilence {
     }
 
     /// Count the holds still open at `end_ns`.
-    pub(crate) fn finish(&mut self, end_ns: Timestamp) {
+    pub fn finish(&mut self, end_ns: Timestamp) {
         for instrument in self.held_since.keys().cloned().collect::<Vec<_>>() {
             self.end_hold(&instrument, end_ns);
         }
     }
 
     /// The feeds held in the trading window that `reads` accepts.
-    pub(crate) fn stats(
+    pub fn stats(
         &self,
         reads: impl Fn(&InstrumentId) -> bool,
     ) -> BTreeMap<InstrumentId, SilentFeedStats> {
@@ -318,7 +319,7 @@ fn next_snapshot_ns(at_ns: Timestamp) -> Timestamp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use monte_engine::MarketDataUpdate;
+    use crate::MarketDataUpdate;
     use monte_feed::{BookSnapshot, FeedBookLevel};
     use monte_signals::SignalRegistry;
 
